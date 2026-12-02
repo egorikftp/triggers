@@ -9,8 +9,34 @@ on:
         description: 'Dry-run: log backend writes instead of performing them'
         type: boolean
         default: false
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
+  # GitHub delays scheduled ticks by hours, sometimes to the next morning, when
+  # the fresh cameras are already published. The schedule is a fallback only:
+  # it may clear in the 20:00-05:00 Minsk window, any other scheduled tick is
+  # skipped. A dispatch (xyOps or manual) always runs.
+  guard:
+    runs-on: ubuntu-slim
+    outputs:
+      allowed: ${{ steps.check.outputs.allowed }}
+    steps:
+      - id: check
+        run: |
+          # Minsk is UTC+3 year-round; derived from UTC so no tzdata is needed.
+          minsk_hour=$(( (10#$(date -u +%H) + 3) % 24 ))
+          allowed=false
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ] || [ "$minsk_hour" -ge 20 ] || [ "$minsk_hour" -lt 5 ]; then
+            allowed=true
+          fi
+          echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: guard
+    if: github.event_name == 'workflow_dispatch' || needs.guard.outputs.allowed == 'true'
     uses: ./.github/workflows/run-jar.yml
     with:
       task: mobile-cameras-clear
