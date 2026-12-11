@@ -9,8 +9,29 @@ on:
         description: 'Dry-run: log backend writes instead of performing them'
         type: boolean
         default: false
+
 jobs:
+  # GitHub delays scheduled ticks by hours, so a tick from the 06:00-10:30
+  # Minsk window can land outside it. The schedule is a fallback only: a
+  # scheduled tick outside 05:00-19:00 Minsk is skipped. A dispatch always runs.
+  guard:
+    runs-on: ubuntu-slim
+    outputs:
+      allowed: ${{ steps.check.outputs.allowed }}
+    steps:
+      - id: check
+        run: |
+          # Minsk is UTC+3 year-round; derived from UTC so no tzdata is needed.
+          minsk_hour=$(( (10#$(date -u +%H) + 3) % 24 ))
+          allowed=false
+          if [ "$GITHUB_EVENT_NAME" != "schedule" ] || { [ "$minsk_hour" -ge 5 ] && [ "$minsk_hour" -lt 19 ]; }; then
+            allowed=true
+          fi
+          echo "allowed=$allowed" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: guard
+    if: github.event_name == 'workflow_dispatch' || needs.guard.outputs.allowed == 'true'
     uses: ./.github/workflows/run-jar.yml
     with:
       task: mobile-cameras-fetch
